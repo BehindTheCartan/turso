@@ -909,6 +909,80 @@ pub fn is_json_valid(json_value: impl AsValueRef) -> Result<Value, TryReserveErr
     })
 }
 
+/// Implements the two-argument json_valid(X, Y). Y is a bitmask picking
+/// which representations count as valid, and X is valid if any selected
+/// check passes:
+///   0x01  X is text that is strict RFC 8259 JSON
+///   0x02  X is text that is JSON5
+///   0x04  X is a blob that superficially looks like JSONB
+///   0x08  X is a blob that is valid JSONB
+/// Like SQLite, the flags are validated before X is looked at, so an
+/// out-of-range Y errors even when X is NULL, and a blob that looks
+/// like JSONB is never re-checked as text.
+pub fn is_json_valid_flags(
+    json_value: impl AsValueRef,
+    flags_value: impl AsValueRef,
+) -> crate::Result<Value> {
+    const FLAG_TEXT_STRICT: i64 = 0x01;
+    const FLAG_TEXT_JSON5: i64 = 0x02;
+    const FLAG_BLOB_PROBABLE: i64 = 0x04;
+    const FLAG_BLOB_STRICT: i64 = 0x08;
+
+    let flags = match Numeric::from_value(flags_value.as_value_ref()) {
+        Some(Numeric::Integer(int)) => int,
+        Some(Numeric::Float(float)) => f64::from(float) as i64,
+        None => 0,
+    };
+    if !(1..=15).contains(&flags) {
+        crate::bail_constraint_error!(
+            "FLAGS parameter to json_valid() must be between 1 and 15"
+        );
+    }
+
+    let text_checks = |slice: &[u8]| -> crate::Result<bool> {
+        match parse_as_json_text_tracking(slice) {
+            Ok((_, info)) => Ok(if info.has_json5 {
+                flags & FLAG_TEXT_JSON5 != 0
+            } else {
+                flags & (FLAG_TEXT_STRICT | FLAG_TEXT_JSON5) != 0
+            }),
+            Err(LimboError::OutOfMemory) => Err(LimboError::OutOfMemory),
+            Err(_) => Ok(false),
+        }
+    };
+
+    let json_value = json_value.as_value_ref();
+    let valid = match json_value {
+        ValueRef::Null => return Ok(Value::Null),
+        ValueRef::Blob(blob) => {
+            let index = blob
+                .iter()
+                .position(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+                .unwrap_or(blob.len());
+            let slice = &blob[index..];
+            if is_jsonb_blob(slice)? {
+                flags & FLAG_BLOB_PROBABLE != 0
+                    || (flags & FLAG_BLOB_STRICT != 0 && Jsonb::from_raw_data(slice)?.is_valid())
+            } else {
+                text_checks(slice)?
+            }
+        }
+        ValueRef::Text(text) => text_checks(text.as_str().as_bytes())?,
+        // A number renders as JSON text: any finite number is strict
+        // JSON, the infinities render as 9e999 which is JSON5 only.
+        ValueRef::Numeric(Numeric::Float(float)) => {
+            let float: f64 = float.into();
+            if float.is_infinite() {
+                flags & FLAG_TEXT_JSON5 != 0
+            } else {
+                flags & (FLAG_TEXT_STRICT | FLAG_TEXT_JSON5) != 0
+            }
+        }
+        ValueRef::Numeric(_) => flags & (FLAG_TEXT_STRICT | FLAG_TEXT_JSON5) != 0,
+    };
+    Ok(Value::from_i64(i64::from(valid)))
+}
+
 pub fn json_quote(value: impl AsValueRef) -> crate::Result<Value> {
     let value = value.as_value_ref();
     match value {
