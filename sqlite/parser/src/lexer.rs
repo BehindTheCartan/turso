@@ -845,11 +845,47 @@ impl<'a> Lexer<'a> {
                 ))
             }
             _ => {
-                let start_id = self.offset;
-                self.eat_while(is_identifier_continue);
+                // SQLite's tokenizer accepts TCL-style names after '$', ':'
+                // and '@': identifier characters, "::" separators, and a
+                // trailing "(...)" index holding any non-space characters.
+                // The TCL bindings rely on this to bind variables like
+                // `$::str` in `db eval`.
+                let mut ident_chars = 0usize;
+                let mut unterminated_paren = false;
+                loop {
+                    match self.peek() {
+                        Some(b) if is_identifier_continue(b) => {
+                            self.eat();
+                            ident_chars += 1;
+                        }
+                        Some(b':') if self.input.get(self.offset + 1) == Some(&b':') => {
+                            self.eat();
+                            self.eat();
+                        }
+                        Some(b'(') if ident_chars > 0 => {
+                            self.eat();
+                            loop {
+                                match self.peek() {
+                                    Some(b')') => {
+                                        self.eat();
+                                        break;
+                                    }
+                                    Some(b) if !b.is_ascii_whitespace() => {
+                                        self.eat();
+                                    }
+                                    _ => {
+                                        unterminated_paren = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
 
-                // empty variable name
-                if start_id == self.offset {
+                if ident_chars == 0 || unterminated_paren {
                     let token_text =
                         String::from_utf8_lossy(&self.input[start..self.offset]).to_string();
                     return Err(Error::BadVariableName {
@@ -1054,6 +1090,18 @@ mod tests {
             (
                 b"$var_name".as_slice(),
                 Token::new(b"$var_name", TokenType::TK_VARIABLE),
+            ),
+            (
+                b"$::tcl_var".as_slice(),
+                Token::new(b"$::tcl_var", TokenType::TK_VARIABLE),
+            ),
+            (
+                b"$ns::sub::var".as_slice(),
+                Token::new(b"$ns::sub::var", TokenType::TK_VARIABLE),
+            ),
+            (
+                b"$arr(index)".as_slice(),
+                Token::new(b"$arr(index)", TokenType::TK_VARIABLE),
             ),
             (
                 b"@param".as_slice(),
