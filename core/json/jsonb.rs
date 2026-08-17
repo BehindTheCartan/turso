@@ -2729,7 +2729,13 @@ impl Jsonb {
                                 count += 1;
                             }
 
-                            if mode.allows_insert() && arr_pos == end_pos {
+                            // Appending is only valid at the exact
+                            // one-past-the-end index; a larger index is
+                            // out of range and must not append.
+                            if mode.allows_insert()
+                                && arr_pos == end_pos
+                                && count == *idx as usize
+                            {
                                 let placeholder =
                                     JsonbHeader::new(ElementType::OBJECT, 0).into_bytes();
                                 let placeholder_bytes = placeholder.as_bytes();
@@ -2769,6 +2775,12 @@ impl Jsonb {
 
                             let real_idx = element_idx + idx;
 
+                            // A from-end locator always addresses an
+                            // existing element, so insert-only mode has
+                            // nothing to do here.
+                            if !mode.allows_replace() {
+                                bail_parse_error!("Not found!");
+                            }
                             if let Some(index) = idx_map.get(&real_idx) {
                                 return Ok(JsonTraversalResult::with_array_index(
                                     pos,
@@ -2962,6 +2974,12 @@ impl Jsonb {
 
                             let real_idx = element_idx + idx;
 
+                            // A from-end locator always addresses an
+                            // existing element, so insert-only mode has
+                            // nothing to do here.
+                            if !mode.allows_replace() {
+                                bail_parse_error!("Not found!");
+                            }
                             if let Some(index) = idx_map.get(&real_idx) {
                                 return Ok(JsonTraversalResult::with_array_index(
                                     pos,
@@ -3075,7 +3093,12 @@ impl Jsonb {
                     ));
                 }
 
-                if current_pos != end_pos && mode.allows_replace() {
+                // The key exists: whether the locator inside its array
+                // is usable depends on the locator, not on the mode —
+                // appending at the end is an insert even though the key
+                // and array already exist. Each match arm below checks
+                // the mode it needs.
+                if current_pos != end_pos {
                     let key_idx = current_pos;
 
                     current_pos = self.skip_element(current_pos)?;
@@ -3146,6 +3169,12 @@ impl Jsonb {
 
                             let real_idx = element_idx + idx;
 
+                            // A from-end locator always addresses an
+                            // existing element, so insert-only mode has
+                            // nothing to do here.
+                            if !mode.allows_replace() {
+                                bail_parse_error!("Not found!");
+                            }
                             if let Some(index) = idx_map.get(&real_idx) {
                                 return Ok(JsonTraversalResult::with_array_index(
                                     value_idx,
@@ -3168,8 +3197,21 @@ impl Jsonb {
                                 let placeholder_bytes = placeholder.as_bytes();
                                 let insertion_point = value_idx + value_size + value_header_size;
 
-                                self.data.insert(insertion_point, placeholder_bytes[0]);
-                                let insertion_point = value_idx + value_size + value_header_size;
+                                self.data.splice(
+                                    insertion_point..insertion_point,
+                                    placeholder_bytes.iter().copied(),
+                                );
+                                // Grow the array's own header like the
+                                // positive-index append above; without
+                                // this the array size goes stale once
+                                // the placeholder is replaced by the
+                                // real value.
+                                self.write_element_header(
+                                    value_idx,
+                                    ElementType::ARRAY,
+                                    value_size + placeholder_bytes.len(),
+                                    true,
+                                )?;
 
                                 return Ok(JsonTraversalResult::with_array_index(
                                     value_idx,
