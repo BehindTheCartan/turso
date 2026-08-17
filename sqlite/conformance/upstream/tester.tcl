@@ -244,9 +244,12 @@ proc do_test {name cmd expected} {
   }
 }
 
-# Execute SQL test with expected results
+# Execute SQL test with expected results.
+# Like upstream tester.tcl, re-canonicalize the expected value as a TCL
+# list ([list {*}$expected]) so a braced single element like {4} compares
+# equal to the plain result 4.
 proc do_execsql_test {name sql {expected {}}} {
-  do_test $name [list execsql $sql] $expected
+  do_test $name [list execsql $sql] [list {*}$expected]
 }
 
 # Execute SQL test expecting an error
