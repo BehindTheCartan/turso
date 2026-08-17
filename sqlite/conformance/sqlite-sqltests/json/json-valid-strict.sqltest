@@ -358,3 +358,30 @@ test json5_infinity_document_renderings {
 expect {
     9e999|{"x":-9e999}|{"x":9e999}|9.0e+999
 }
+
+# Unquoted JSON5 object keys follow SQLite's identifier rules: ASCII
+# letters, '_' and '$' may start one, digits may only continue one,
+# non-ASCII characters are accepted, everything else is malformed.
+
+test json5_unquoted_key_charset {
+    SELECT json_valid('{x1:5}',2), json_valid('{_x:5}',2), json_valid('{$x:5}',2),
+           json_valid('{éx:5}',2);
+}
+expect {
+    1|1|1|1
+}
+
+test json5_unquoted_key_rejects_illegal_characters {
+    SELECT json_valid('{1x:5}',2), json_valid('{x-y:5}',2), json_valid('{x.y:5}',2),
+           json_valid('{x/y:5}',2), json_valid('{:5}',2), json_valid('{a'||char(1)||':1}',2);
+}
+expect {
+    0|0|0|0|0|0
+}
+
+test json5_unquoted_key_slash_is_malformed {
+    SELECT json('{ MNO_123/xyz : 789 }');
+}
+expect error {
+    ^(Parse error: )?malformed JSON$
+}

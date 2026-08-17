@@ -1938,6 +1938,12 @@ impl Jsonb {
 
         // Special case for unquoted JSON5 keys (identifiers)
         if !quoted {
+            if !is_json5_id_char(quote, true) {
+                return Err(PError::Message {
+                    msg: "Invalid character in unquoted object key".to_string(),
+                    location: Some(pos),
+                });
+            }
             self.data.push(quote);
             len += 1;
 
@@ -2120,6 +2126,11 @@ impl Jsonb {
                 // End of unquoted identifier
                 pos -= 1; // Put back the terminating character
                 break;
+            } else if !quoted && !is_json5_id_char(c, false) {
+                return Err(PError::Message {
+                    msg: "Invalid character in unquoted object key".to_string(),
+                    location: Some(pos),
+                });
             } else if c <= 0x1F {
                 // Control character
                 element_type = ElementType::TEXT5;
@@ -3658,6 +3669,14 @@ pub fn unescape_string(input: &str) -> String {
 #[derive(Debug, Default)]
 pub struct ParseInfo {
     pub has_json5: bool,
+}
+
+/// Whether `b` may appear in an unquoted JSON5 object key. Like
+/// SQLite, ASCII letters, '_' and '$' may start one, digits may only
+/// continue one, and every non-ASCII byte is accepted without decoding
+/// the character.
+fn is_json5_id_char(b: u8, first: bool) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x7f || (!first && b.is_ascii_digit())
 }
 
 /// Length of the JSON5-only whitespace sequence at the start of
