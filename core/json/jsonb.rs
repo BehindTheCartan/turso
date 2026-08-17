@@ -1571,8 +1571,20 @@ impl Jsonb {
                 .next()
                 .is_some_and(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-') =>
             {
-                string.push_str(val);
-                string.push('0');
+                // A trailing decimal point gets its missing zero inserted
+                // right after the dot, which may sit at the end ("4." to
+                // "4.0") or before the exponent ("4.e1" to "4.0e1"). A
+                // FLOAT5 can also be canonical already ("4e1" or "5.5"
+                // whose only JSON5 feature was a leading '+' stripped at
+                // parse time) and must pass through unchanged.
+                match val.find('.') {
+                    Some(dot) if matches!(val[dot + 1..].chars().next(), None | Some('e' | 'E')) => {
+                        string.push_str(&val[..=dot]);
+                        string.push('0');
+                        string.push_str(&val[dot + 1..]);
+                    }
+                    _ => string.push_str(val),
+                }
             }
             _ => bail_parse_error!("Unable to serialize float5: {}", float_str),
         }
