@@ -297,3 +297,14 @@ test json5_escaped_double_quote_unescapes {
 expect {
     abc"xyz
 }
+
+# The JSON5 vertical-tab escape decodes to U+000B, and json() renders
+# it with the canonical unicode escape.
+
+test json5_vertical_tab_escape_decodes_to_0x0b {
+    SELECT hex(('{a: "x' || char(0x5c, 0x76) || 'z"}') ->> 'a'),
+           json('{a: "x' || char(0x5c, 0x76) || 'z"}');
+}
+expect {
+    780B7A|{"a":"x\u000bz"}
+}

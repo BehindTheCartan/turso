@@ -1380,7 +1380,7 @@ impl Jsonb {
 
                                 // Vertical tab
                                 b'v' => {
-                                    string.push_str("\\u0009");
+                                    string.push_str("\\u000b");
                                     i += 2;
                                 }
 
