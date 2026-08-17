@@ -1551,8 +1551,13 @@ impl Jsonb {
             bail_parse_error!("Integer is less then 2 chars: {}", float_str);
         }
         match float_str {
-            "9.0e+999" | "-9.0e+999" => {
-                string.push_str(float_str);
+            // The parser stores Infinity as (-)9.0e+999; SQLite renders
+            // it in JSON text as the shorter 9e999.
+            "9.0e+999" => {
+                string.push_str("9e999");
+            }
+            "-9.0e+999" => {
+                string.push_str("-9e999");
             }
             val if val.starts_with("-.") => {
                 string.push_str("-0.");
@@ -3927,13 +3932,13 @@ mod tests {
         let parsed = Jsonb::from_str("1.5e+10").unwrap();
         assert_eq!(parsed.to_string().unwrap(), "1.5e+10");
 
-        // Infinity
+        // Infinity renders as SQLite's short form
         let parsed = Jsonb::from_str("Infinity").unwrap();
-        assert_eq!(parsed.to_string().unwrap(), "9.0e+999");
+        assert_eq!(parsed.to_string().unwrap(), "9e999");
 
         // Negative Infinity
         let parsed = Jsonb::from_str("-Infinity").unwrap();
-        assert_eq!(parsed.to_string().unwrap(), "-9.0e+999");
+        assert_eq!(parsed.to_string().unwrap(), "-9e999");
 
         // Verify correct type
         let header = JsonbHeader::from_slice(0, &parsed.data).unwrap().0;
